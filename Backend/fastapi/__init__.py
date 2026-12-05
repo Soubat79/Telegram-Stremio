@@ -9,6 +9,11 @@ from Backend.fastapi.main import app
 from Backend.fastapi.routes.repair_routes import repair_router
 app.include_router(repair_router)
 
+#----- Maintenance router: admin control over the automatic maintenance
+# engine (chunk merge + metadata heal + dead-entry cleanup).
+from Backend.fastapi.routes.maintenance_routes import maintenance_router
+app.include_router(maintenance_router)
+
 #----- Uvicorn server bound to the FastAPI app
 Port = Telegram.PORT
 config = uvicorn.Config(
