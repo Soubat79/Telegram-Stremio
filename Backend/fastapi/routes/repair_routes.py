@@ -9,6 +9,14 @@ entries — stored episode metadata was never refreshed afterwards, so the
 wrong data stayed frozen in the database forever, even after the resolver
 itself was fixed.
 
+Automatic mode
+--------------
+Backend.helper.maintenance re-runs this repair automatically on a schedule
+in `suspicious_only` mode: episodes that clearly carry real data are
+skipped locally, so providers are only asked about episodes that look
+wrong (placeholder titles, series artwork as the episode still, the same
+still reused across different seasons).
+
 How to repair
 -------------
 (Admin session required — same login as the Web UI.)
@@ -62,6 +70,35 @@ def _clean(value) -> str:
 
 def _is_fallback_title(value: str) -> bool:
     return (not value) or bool(_EP_TITLE_FALLBACK_RE.match(value))
+
+
+#----- ── Auto-heal triage (suspicious_only mode) ─────────────────────────────
+def _duplicated_backdrops(tv: dict) -> set:
+    """Episode stills used by more than one episode inside the same show.
+
+    The classic wrong-season symptom: season 2 episodes frozen with season 1
+    thumbnails because an older resolver filed another season's data under
+    them — several seasons then share the exact same still.
+    """
+    counts: dict = {}
+    for season in tv.get("seasons") or []:
+        for episode in season.get("episodes") or []:
+            still = _clean(episode.get("episode_backdrop"))
+            if still:
+                counts[still] = counts.get(still, 0) + 1
+    return {still for still, count in counts.items() if count > 1}
+
+
+def _needs_heal(episode: dict, series_art: set, dup_backdrops: set) -> bool:
+    """Cheap local check — no provider calls — for 'this episode looks wrong'."""
+    if _is_fallback_title(_clean(episode.get("title"))):
+        return True
+    still = _clean(episode.get("episode_backdrop"))
+    if not still or still in series_art:
+        return True
+    if still in dup_backdrops:
+        return True
+    return False
 
 
 def _episode_updates(existing_episode: dict, fresh: dict, series_art: set) -> dict:
@@ -153,13 +190,18 @@ def repair_status() -> dict:
     return dict(_STATUS)
 
 
-async def _repair_show(coll, tv: dict) -> tuple:
-    """Re-resolve and repair every episode of one TV document. Returns (checked, repaired)."""
+async def _repair_show(coll, tv: dict, suspicious_only: bool = False) -> tuple:
+    """Re-resolve and repair every episode of one TV document. Returns (checked, repaired).
+
+    With suspicious_only=True, episodes that pass the local triage check
+    (_needs_heal) are skipped without touching any metadata provider.
+    """
     from Backend.helper.pyro import clean_filename
 
     series_art = {_clean(tv.get("poster")), _clean(tv.get("backdrop"))}
     show_title = _clean(tv.get("title")) or str(tv.get("_id"))
     checked = repaired = 0
+    dup_backdrops = _duplicated_backdrops(tv) if suspicious_only else set()
 
     for s_idx, season in enumerate(tv.get("seasons") or []):
         if _STATUS["cancel_requested"]:
@@ -172,6 +214,8 @@ async def _repair_show(coll, tv: dict) -> tuple:
         for e_idx, episode in enumerate(season.get("episodes") or []):
             if _STATUS["cancel_requested"]:
                 return checked, repaired
+            if suspicious_only and not _needs_heal(episode, series_art, dup_backdrops):
+                continue
             checked += 1
             _STATUS["episodes_checked"] += 1
 
@@ -233,7 +277,7 @@ async def _repair_show(coll, tv: dict) -> tuple:
     return checked, repaired
 
 
-async def _repair_loop(db, tmdb_id=None, imdb_id=None, limit=0) -> None:
+async def _repair_loop(db, tmdb_id=None, imdb_id=None, limit=0, suspicious_only: bool = False) -> None:
     """Iterate storage DBs / TV collections and repair episode metadata."""
     try:
         query: dict = {}
@@ -251,7 +295,7 @@ async def _repair_loop(db, tmdb_id=None, imdb_id=None, limit=0) -> None:
                 if _STATUS["cancel_requested"]:
                     break
                 _STATUS["current_show"] = _clean(tv.get("title")) or str(tv.get("_id"))
-                await _repair_show(coll, tv)
+                await _repair_show(coll, tv, suspicious_only=suspicious_only)
                 _STATUS["shows_checked"] += 1
                 if limit and _STATUS["shows_checked"] >= limit:
                     break

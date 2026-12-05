@@ -63,6 +63,11 @@ _DEFAULTS: Dict[str, Any] = {
     "fanart_shuffle": False,
     "fanart_shuffle_interval": 5,
     "fanart_low_res_poster": True,
+    "auto_maintenance": True,
+    "maintenance_interval_minutes": 360,
+    "maintenance_merge_chunks": True,
+    "maintenance_heal_metadata": True,
+    "maintenance_cleanup_dead": True,
 }
 
 
@@ -77,7 +82,7 @@ def _seed_from_env() -> Dict[str, Any]:
         "tvdb_api":                     getattr(Telegram, "TVDB_API", "") or "",
         "base_url":                     Telegram.BASE_URL,
         "upstream_repo":                Telegram.UPSTREAM_REPO,
-        "upstream_branch":              Telegram.UPSTREAM_BRANCH,
+        "upstream_branch":               Telegram.UPSTREAM_BRANCH,
         "admin_username":               Telegram.ADMIN_USERNAME,
         "admin_password":               hash_password(Telegram.ADMIN_PASSWORD),
         "session_secret":               secrets.token_hex(32),
@@ -329,6 +334,30 @@ class Settings:
     #----- Serialisation
     def to_dict(self) -> Dict[str, Any]:
         return dict(self._d)
+
+    #----- Automatic maintenance
+    @property
+    def auto_maintenance(self) -> bool:
+        return bool(self._d.get("auto_maintenance", True))
+
+    @property
+    def maintenance_interval_minutes(self) -> int:
+        try:
+            return max(15, int(self._d.get("maintenance_interval_minutes") or 360))
+        except (TypeError, ValueError):
+            return 360
+
+    @property
+    def maintenance_merge_chunks(self) -> bool:
+        return bool(self._d.get("maintenance_merge_chunks", True))
+
+    @property
+    def maintenance_heal_metadata(self) -> bool:
+        return bool(self._d.get("maintenance_heal_metadata", True))
+
+    @property
+    def maintenance_cleanup_dead(self) -> bool:
+        return bool(self._d.get("maintenance_cleanup_dead", True))
 
 
 #----- Manager singleton exposing the current settings snapshot
