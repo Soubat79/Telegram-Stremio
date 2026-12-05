@@ -35,7 +35,7 @@ from Backend.helper.metadata.resolvers import (
     resolve_series,
 )
 from Backend.helper.settings_manager import SettingsManager
-from Backend.helper.split_files import parse_combined_episodes, parse_split_info, strip_part_suffix
+from Backend.helper.split_files import parse_combined_episodes, parse_split_info, storage_part_number, strip_part_suffix
 from Backend.logger import LOGGER
 
 
@@ -72,7 +72,10 @@ async def metadata(
         return None
 
     split_info = parse_split_info(filename)
-    part_number = split_info[1] if split_info else None
+    # `.000` parses to part 0 — falsy — database.py's `part_number or 1`
+    # would flatten it to 1 and collide with `.001`, silently replacing
+    # the first chunk of the video. storage_part_number offsets it to 0.5.
+    part_number = storage_part_number(split_info[1]) if split_info else None
     parse_target = strip_part_suffix(filename) if split_info else filename
 
     try:

@@ -40,7 +40,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from Backend import db
 from Backend.helper.encrypt import decode_string
 from Backend.helper.settings_manager import SettingsManager
-from Backend.helper.split_files import parse_split_info, split_archive_ext, strip_part_suffix
+from Backend.helper.split_files import parse_split_info, split_archive_ext, storage_part_number, strip_part_suffix
 from Backend.logger import LOGGER
 
 #----- Human-readable size ("50.00MB") → bytes (approx; legacy entries only)
@@ -143,8 +143,12 @@ async def _entry_chunk_parts(quality: dict) -> Optional[Tuple[str, List[dict]]]:
     if parts:
         for p in parts:
             try:
+                # Preserve the stored part number exactly (0.5 for `.000`
+                # chunks stored via storage_part_number) — int() would
+                # flatten 0.5 back to 0 and re-create the collision.
+                pn = p["part_number"]
                 collected.append({
-                    "part_number": int(p["part_number"]) if p.get("part_number") is not None else 1,
+                    "part_number": pn if isinstance(pn, (int, float)) else 1,
                     "chat_id": int(p["chat_id"]),
                     "msg_id": int(p["msg_id"]),
                     "size_bytes": int(p.get("size_bytes") or 0),
@@ -161,7 +165,9 @@ async def _entry_chunk_parts(quality: dict) -> Optional[Tuple[str, List[dict]]]:
         except Exception:
             return None
         collected.append({
-            "part_number": int(split[1]),
+            # `.000` parses to part 0 — offset to 0.5 so a later re-ingest
+            # of the same chunk matches this stored part number exactly.
+            "part_number": storage_part_number(split[1]),
             "chat_id": chat_id,
             "msg_id": msg_id,
             "size_bytes": _readable_to_bytes(quality.get("size")),
@@ -228,16 +234,16 @@ async def _merge_chunk_list(qualities: List[dict]) -> Tuple[int, int]:
     return merged_groups, freed
 
 
-def _entry_part_number(quality: dict) -> int:
+def _entry_part_number(quality: dict) -> float:
     """Lowest part number an entry stands for (filename suffix or its parts)."""
     numbers = []
     split = parse_split_info(str(quality.get("name") or "").strip())
     if split:
-        numbers.append(int(split[1]))
+        numbers.append(split[1])
     for p in quality.get("parts") or []:
         try:
             if p.get("part_number") is not None:
-                numbers.append(int(p["part_number"]))
+                numbers.append(p["part_number"])
         except (TypeError, ValueError):
             pass
     return min(numbers) if numbers else 1 << 30
