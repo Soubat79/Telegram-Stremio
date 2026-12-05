@@ -5,7 +5,7 @@ from Backend.helper.encrypt import decode_string
 from Backend.helper.metadata.common import ID_REFS
 from Backend.helper.metadata import caption_with_id, caption_with_links, has_raw_ref, parse_media_name
 from Backend.helper.pyro import clean_filename, finalize_media_name, get_readable_file_size, is_media, message_has_thumb
-from Backend.helper.split_files import parse_split_info, strip_part_suffix
+from Backend.helper.split_files import parse_split_info, storage_part_number, strip_part_suffix
 from Backend.logger import LOGGER
 from Backend.helper.task_manager import edit_message
 
@@ -89,7 +89,10 @@ async def resolve_telegram_message(client, url: str = None, chat_id=None, msg_id
         "has_thumb": message_has_thumb(message),
         "upload_year": upload_year,
         "split_key": split_info[0] if split_info else None,
-        "part_number": split_info[1] if split_info else None,
+        # `.000` parses to part 0 — falsy — database.py's `part_number or 1`
+        # would flatten it to 1 and collide with `.001`, silently replacing
+        # the first chunk of the video. storage_part_number offsets it to 0.5.
+        "part_number": storage_part_number(split_info[1]) if split_info else None,
     }
 
 

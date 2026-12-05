@@ -46,6 +46,19 @@ def parse_split_info(filename: str) -> Optional[Tuple[str, int]]:
     return _normalize(remainder), part_num
 
 
+#----- Part number safe for database storage (`.000` parses to falsy 0)
+def storage_part_number(part_number):
+    """Offset part 0 to 0.5 for storage.
+
+    `.000` chunks parse to part number 0 — falsy. Database.insert_media
+    stores parts as `"part_number": part_number or 1`, which flattens 0 to
+    1 and collides with `.001` (also part 1) — silently replacing the first
+    chunk of the video. 0.5 is truthy (no `or 1` trigger), sorts before
+    1 and 2, and never collides with 1-based suffixes.
+    """
+    return 0.5 if part_number == 0 else part_number
+
+
 _COMBINED_EPISODES_RE = re.compile(
     r"E(?:P|PISODE)?[\s._-]*0*(\d{1,4})[\s._-]*(?:-|–|~|\+|&|,|to)+[\s._-]*(?:E(?:P|PISODE)?[\s._-]*)?0*(\d{1,4})(?=\D|$)",
     re.IGNORECASE,

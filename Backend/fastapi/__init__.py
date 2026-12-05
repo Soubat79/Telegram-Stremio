@@ -1,3 +1,5 @@
+import asyncio
+
 import uvicorn
 
 from Backend.config import Telegram
@@ -13,6 +15,16 @@ app.include_router(repair_router)
 # engine (chunk merge + metadata heal + dead-entry cleanup).
 from Backend.fastapi.routes.maintenance_routes import maintenance_router
 app.include_router(maintenance_router)
+
+
+#----- Automatic maintenance: one pass ~90s after boot (lets MongoDB and
+#----- Telegram clients warm up), then re-runs on the configured schedule.
+#----- Merges legacy split chunks, heals wrong-season metadata, removes
+#----- dead entries — registered here so every entry point gets it.
+@app.on_event("startup")
+async def _maintenance_autostart():
+    from Backend.helper.maintenance import auto_maintenance_loop
+    asyncio.create_task(auto_maintenance_loop())
 
 #----- Uvicorn server bound to the FastAPI app
 Port = Telegram.PORT
