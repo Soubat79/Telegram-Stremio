@@ -48,6 +48,18 @@ _APOSTROPHE_RE = re.compile(r"['\u2018\u2019`\u00B4]")
 _SYMBOL_STRIP_RE = re.compile(r"[&.\-:]+")
 
 
+def _is_consecutive_part_set(parts: dict) -> bool:
+    """A complete split set: part numbers form a consecutive run.
+
+    Accepts BOTH 1-based sets (.001 … .00N) and 0-based sets
+    (.000 … .00(N-1)) — the old check only matched range(1, N+1), so every
+    0-based upload was silently dropped from Global Search results and the
+    episode appeared to have no streams at all.
+    """
+    nums = sorted(parts)
+    return nums == list(range(1, len(nums) + 1)) or nums == list(range(0, len(nums)))
+
+
 def is_userbot_available() -> bool:
     return botmod.Userbot is not None and not _userbot_session_dead
 
@@ -386,7 +398,7 @@ async def _search_channel(
                         if parsed is None:
                             continue
                         parts = await _gather_split_parts(client, chat_id, message.id, base)
-                        if len(parts) < 2 or sorted(parts) != list(range(1, len(parts) + 1)):
+                        if len(parts) < 2 or not _is_consecutive_part_set(parts):
                             continue
                         split_groups[base] = {
                             "parts": parts,
@@ -653,7 +665,7 @@ async def _run_true_global_search(
                             if parsed is None:
                                 continue
                             parts = await _gather_split_parts(botmod.Userbot, chat_id, message.id, base)
-                            if len(parts) < 2 or sorted(parts) != list(range(1, len(parts) + 1)):
+                            if len(parts) < 2 or not _is_consecutive_part_set(parts):
                                 continue
                             split_groups[group_key] = {
                                 "chat_id": chat_id,
