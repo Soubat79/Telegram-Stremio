@@ -69,12 +69,19 @@ async def process_file():
     while True:
         metadata_info, channel, msg_id, size, raw_size, title, stamp = await file_queue.get()
         insert_status: dict = {}
-        async with db_lock:
-            updated_id = await db.insert_media(metadata_info, channel=channel, msg_id=msg_id, size=size, raw_size=raw_size, name=title, status=insert_status)
-            if updated_id:
-                LOGGER.info(f"{metadata_info['media_type']} updated with ID: {updated_id}")
-            else:
-                LOGGER.info("Update failed due to validation errors.")
+        try:
+            async with db_lock:
+                updated_id = await db.insert_media(metadata_info, channel=channel, msg_id=msg_id, size=size, raw_size=raw_size, name=title, status=insert_status)
+                if updated_id:
+                    LOGGER.info(f"{metadata_info['media_type']} updated with ID: {updated_id}")
+                else:
+                    LOGGER.info("Update failed due to validation errors.")
+        except Exception as e:
+            #----- One unprocessable file must NEVER kill this consumer — it is
+            #----- the only drain of file_queue, so its death silently stops
+            #----- ALL channel indexing until the app restarts.
+            LOGGER.error(f"Ingestion failed for msg {msg_id} in channel {channel} ({metadata_info.get('title')}): {e}")
+            updated_id = None
 
         if updated_id and insert_status.get("duplicate_skipped"):
             LOGGER.info(f"Duplicate protection: deleting duplicate message {msg_id} from channel {channel}.")
@@ -83,19 +90,22 @@ async def process_file():
             continue
 
         if updated_id:
-            if stamp:
-                create_task(stamp_caption_with_id(stamp, metadata_info))
-            start_single_media_catalog_sync(
-                db,
-                tmdb_id=metadata_info.get("tmdb_id"),
-                media_type=metadata_info.get("media_type"),
-            )
-            announce_new_media(metadata_info)
-            create_task(auto_fulfill(
-                tmdb_id=metadata_info.get("tmdb_id"),
-                imdb_id=metadata_info.get("imdb_id"),
-                media_type=metadata_info.get("media_type"),
-            ))
+            try:
+                if stamp:
+                    create_task(stamp_caption_with_id(stamp, metadata_info))
+                start_single_media_catalog_sync(
+                    db,
+                    tmdb_id=metadata_info.get("tmdb_id"),
+                    media_type=metadata_info.get("media_type"),
+                )
+                announce_new_media(metadata_info)
+                create_task(auto_fulfill(
+                    tmdb_id=metadata_info.get("tmdb_id"),
+                    imdb_id=metadata_info.get("imdb_id"),
+                    media_type=metadata_info.get("media_type"),
+                ))
+            except Exception as e:
+                LOGGER.warning(f"Post-ingest tasks failed for msg {msg_id}: {e}")
         file_queue.task_done()
 
 
@@ -126,7 +136,7 @@ def _base_from_doc(doc: dict) -> dict:
 def _max_episode(doc: dict, season_number: int) -> int:
     for season in doc.get("seasons", []) or []:
         if season.get("season_number") == season_number:
-            eps = [e.get("episode_number", 0) for e in season.get("episodes", []) or []]
+            eps = [e.get("episode_number", 0) for e in season.get("episodes") or []]
             return max(eps) if eps else 0
     return 0
 
@@ -187,11 +197,15 @@ async def _handle_personal_session(client: Client, message: Message) -> None:
         else:
             await apply_video_thumb_to_metadata(metadata_info, message, encoded, client)
 
-        async with db_lock:
-            updated_id = await db.insert_media(
-                metadata_info, channel=p_channel, msg_id=p_msg,
-                size=resolved["size"], name=name, raw_size=int(resolved.get("raw_size") or 0),
-            )
+        try:
+            async with db_lock:
+                updated_id = await db.insert_media(
+                    metadata_info, channel=p_channel, msg_id=p_msg,
+                    size=resolved["size"], name=name, raw_size=int(resolved.get("raw_size") or 0),
+                )
+        except Exception as e:
+            LOGGER.error(f"[Manual Session] Insert failed for message {message.id}: {e}")
+            updated_id = None
 
         if updated_id:
             where = (f"S{metadata_info['season_number']:02d}E{metadata_info['episode_number']:02d} "

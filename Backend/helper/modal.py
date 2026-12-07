@@ -6,7 +6,11 @@ from pydantic import BaseModel, Field
 
 #----- Quality detail schema
 class QualityPart(BaseModel):
-    part_number: int
+    #----- Float, NOT int: `.000` chunks are stored as part 0.5 by
+    #----- split_files.storage_part_number() so they never collide with
+    #----- `.001` (part 1). Pydantic v2 rejects non-integral floats for
+    #----- int fields, which crashed insert_media for every `.000` chunk.
+    part_number: float
     chat_id: int
     msg_id: int
     size_bytes: int

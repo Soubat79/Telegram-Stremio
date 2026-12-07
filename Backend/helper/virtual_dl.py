@@ -1,4 +1,4 @@
-import math
+import asyncio
 from typing import Dict, List, Optional, Tuple
 
 from fastapi import Request
@@ -13,23 +13,30 @@ async def resolve_virtual_parts(
     streamer: ByteStreamer,
     prefix_100: bool = True,
 ) -> Tuple[List[Dict], int]:
-    parts: List[Dict] = []
-    cum = 0
-    for idx, p in enumerate(parts_payload):
+    #----- Resolve every part's file metadata concurrently — a 6-part split
+    #----- used to pay 6 sequential Telegram round-trips before the first
+    #----- byte, visibly delaying stream start and seeking.
+    async def _one(p: dict) -> Dict:
         raw_chat = int(p["chat_id"])
         chat_id = int(f"-100{raw_chat}") if prefix_100 and raw_chat > 0 else raw_chat
         msg_id = int(p["msg_id"])
         file_id = await streamer.get_file_properties(chat_id=chat_id, message_id=msg_id)
-        size = file_id.file_size
+        return {"chat_id": chat_id, "msg_id": msg_id, "file_id": file_id, "size": file_id.file_size}
+
+    resolved = list(await asyncio.gather(*(_one(p) for p in parts_payload)))
+
+    parts: List[Dict] = []
+    cum = 0
+    for idx, entry in enumerate(resolved):
         parts.append({
             "index": idx,
-            "chat_id": chat_id,
-            "msg_id": msg_id,
-            "file_id": file_id,
-            "size": size,
+            "chat_id": entry["chat_id"],
+            "msg_id": entry["msg_id"],
+            "file_id": entry["file_id"],
+            "size": entry["size"],
             "cum_start": cum,
         })
-        cum += size
+        cum += entry["size"]
     return parts, cum
 
 
@@ -67,7 +74,13 @@ async def virtual_stream_generator(
         offset = local_start - (local_start % chunk_size)
         first_part_cut = local_start - offset
         last_part_cut = (local_end % chunk_size) + 1
-        part_count = math.ceil(local_end / chunk_size) - math.floor(offset / chunk_size)
+        #----- Chunks covering the INCLUSIVE local range [offset, local_end]:
+        #----- first chunk index = offset // chunk_size, last chunk index =
+        #----- local_end // chunk_size. The old ceil() form under-counted by
+        #----- one whenever local_end fell on an exact chunk boundary
+        #----- (local_end % chunk_size == 0) and produced ZERO chunks for
+        #----- single-byte ranges (local_end == 0) — truncating playback.
+        part_count = (local_end // chunk_size) - (offset // chunk_size) + 1
 
         body_gen = await streamer.prefetch_stream(
             file_id=part["file_id"],

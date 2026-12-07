@@ -40,7 +40,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from Backend import db
 from Backend.helper.encrypt import decode_string
 from Backend.helper.settings_manager import SettingsManager
-from Backend.helper.split_files import parse_split_info, split_archive_ext, storage_part_number, strip_part_suffix
+from Backend.helper.split_files import parse_split_info, storage_part_number, strip_part_suffix
 from Backend.logger import LOGGER
 
 #----- Human-readable size ("50.00MB") → bytes (approx; legacy entries only)
@@ -206,7 +206,11 @@ async def _merge_chunk_list(qualities: List[dict]) -> Tuple[int, int]:
         # Deterministic playback order: by part number, ties by message id
         merged_parts = sorted(g["parts"].values(), key=lambda p: (p["part_number"], p["msg_id"]))
         primary = _lowest_part_entry(g["entries"])
-        archive = split_archive_ext(str(primary.get("name") or ""))
+        #----- Detect zip-ness from the group key, not the entry name: the name
+        #----- of an already-merged entry had its ".NNN" suffix stripped, so
+        #----- split_archive_ext() misses it and a re-merge would silently drop
+        #----- the zip flag — serving raw zip bytes instead of the inner video.
+        archive = "zip" if group_key.endswith(".zip") else None
 
         try:
             new_id, new_size = await db._build_part_id_and_size(merged_parts, archive)
