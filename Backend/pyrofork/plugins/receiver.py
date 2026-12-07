@@ -136,7 +136,7 @@ def _base_from_doc(doc: dict) -> dict:
 def _max_episode(doc: dict, season_number: int) -> int:
     for season in doc.get("seasons", []) or []:
         if season.get("season_number") == season_number:
-            eps = [e.get("episode_number", 0) for e in season.get("episodes") or []]
+            eps = [e.get("episode_number", 0) for e in season.get("episodes", []) or []]
             return max(eps) if eps else 0
     return 0
 

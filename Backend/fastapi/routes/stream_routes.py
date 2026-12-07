@@ -361,7 +361,11 @@ async def media_streamer(request: Request, chat_id: int, msg_id: int, token: str
     offset = start - (start % chunk_size)
     first_part_cut = start - offset
     last_part_cut = (end % chunk_size) + 1
-    part_count = math.ceil(end / chunk_size) - math.floor(offset / chunk_size)
+    #----- Inclusive-range chunk count. The old ceil() form under-counted
+    #----- whenever end fell on an exact chunk boundary and produced ZERO
+    #----- chunks for single-byte ranges (bytes=X-X) — an empty body with a
+    #----- non-zero Content-Length.
+    part_count = (end // chunk_size) - (offset // chunk_size) + 1
     stream_id = secrets.token_hex(8)
     decoded_name = unquote(request.path_params.get("name", ""))
     final_title = await _lookup_title(stream_id_hash, decoded_name)
@@ -497,7 +501,8 @@ async def global_media_streamer(request: Request, chat_id: int, msg_id: int, tok
     offset = start - (start % chunk_size)
     first_part_cut = start - offset
     last_part_cut = (end % chunk_size) + 1
-    part_count = math.ceil(end / chunk_size) - math.floor(offset / chunk_size)
+    #----- Inclusive-range chunk count (see media_streamer for why ceil() was wrong)
+    part_count = (end // chunk_size) - (offset // chunk_size) + 1
     stream_id = secrets.token_hex(8)
 
     file_name, mime_type = _resolve_filename_mime(file_id)
